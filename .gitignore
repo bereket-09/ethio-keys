@@ -1,0 +1,26 @@
+# Build output
+Ethio Keys.app/
+*.dSYM/
+.build/
+
+# Music files: styles, pads, registrations, SoundFonts and MIDI belong to their authors.
+# Keep them in ~/Library/Application Support/EthioKeys, not in this repo.
+samples/
+*.sty
+*.STY
+*.prs
+*.sst
+*.bcs
+*.pst
+*.pad
+*.PAD
+*.rgt
+*.RGT
+*.sf2
+*.SF2
+*.dls
+*.mid
+*.midi
+*.kar
+
+.DS_Store
