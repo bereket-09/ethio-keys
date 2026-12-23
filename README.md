@@ -23,7 +23,9 @@ Ethio Keys started because the Windows tools many of us grew up with (FreePiano,
 - **Octave and transpose:** `←` `→` move the octave, `↓` `↑` transpose
 - **Sustain:** `Space` toggles it on and off, or set it to hold; `Esc` releases stuck notes
 - **Layers:** play two sounds at once, with a mix slider
+- **Octave Double:** press `'` and every key also plays the same note an octave up (C4 → C4 + C5), or an octave down; press `'` again to turn it off
 - **Pitch bend and modulation:** on-screen BEND and MOD wheels; hold left `⌥` to bend down and right `⌥` to bend up, with a smooth glide back; bend range from ±1 to ±12 semitones
+- **Low latency:** a 128-frame audio buffer (about 3 ms), every quick tap is heard, and key presses never wait on a screen redraw
 - **MIDI keyboards:** plug one in and it just works, including velocity, the sustain pedal, the pitch-bend wheel and the mod wheel
 - **Kignit · ቅኝት:** lock the keys to Tizita, Bati, Ambassel or Anchihoye so every key plays in the mode
 
@@ -80,6 +82,7 @@ Click **Import** in the top bar (or press `⌘I`), or drag files onto the window
 | `Enter` / `⇧Enter` | Start or stop / start with Intro |
 | `Space` | Sustain |
 | `Esc` | Release all notes |
+| `'` | Octave Double on/off |
 | `Tab` | Drum mode |
 | `← →` / `↓ ↑` | Octave / transpose |
 | `⇧1`–`⇧4` | Main A–D |

@@ -61,13 +61,14 @@ struct RegistrationBank {
         return RegistrationBank(name: baseName(url.lastPathComponent), url: url, buttons: buttons)
     }
 
+    private static let tag = try! NSRegularExpression(
+        pattern: "^(S|T)\\d{3}$|^(sty|prs|sst|bcs|pst|pad|rgt|vce|liv|swv|sar|clv|s\\d+)$", options: .caseInsensitive)
+
     /// "Wello...nice 2.S837.STY" → "Wello...nice 2"
     static func baseName(_ file: String) -> String {
         // drop download-copy suffixes like " (3)(1) (1)"
         let clean = file.replacingOccurrences(of: "\\s*\\(\\d+\\)", with: "", options: .regularExpression)
         var parts = clean.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
-        let tag = try! NSRegularExpression(pattern: "^(S|T)\\d{3}$|^(sty|prs|sst|bcs|pst|pad|rgt|vce|liv|swv|sar|clv|s\\d+)$",
-                                           options: .caseInsensitive)
         while parts.count > 1, let l = parts.last,
               tag.firstMatch(in: l, range: NSRange(l.startIndex..., in: l)) != nil { parts.removeLast() }
         return parts.joined(separator: ".").trimmingCharacters(in: .whitespaces)

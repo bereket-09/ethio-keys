@@ -18,7 +18,17 @@ final class PianoModel: ObservableObject {
 
     // MARK: Registrations (.rgt)
     @Published private(set) var registrationFiles: [URL] = RegistrationLibrary.list()
-    @Published private(set) var registrationBank: RegistrationBank?
+    @Published private(set) var registrationBank: RegistrationBank? { didSet { refreshRegMatches() } }
+    /// Library matches for each registration button, worked out once (not on every redraw).
+    private var regMatches: [Registration: (style: URL?, pad: URL?)] = [:]
+    private func refreshRegMatches() {
+        var m: [Registration: (style: URL?, pad: URL?)] = [:]
+        for r in registrationBank?.buttons ?? [] {
+            m[r] = (r.style.flatMap { RegistrationBank.match($0, in: importedFiles) },
+                    r.pad.flatMap { RegistrationBank.match($0, in: padFiles) })
+        }
+        regMatches = m
+    }
     @Published private(set) var activeRegistration: Int?
 
     func importRegistrations(_ urls: [URL]) {
@@ -39,8 +49,8 @@ final class PianoModel: ObservableObject {
         flash("Registration \(b.name): \(b.buttons.count) buttons · \(ready) have their style on this Mac")
     }
 
-    func regStyle(_ r: Registration) -> URL? { r.style.flatMap { RegistrationBank.match($0, in: importedFiles) } }
-    func regPad(_ r: Registration) -> URL? { r.pad.flatMap { RegistrationBank.match($0, in: padFiles) } }
+    func regStyle(_ r: Registration) -> URL? { regMatches[r]?.style ?? nil }
+    func regPad(_ r: Registration) -> URL? { regMatches[r]?.pad ?? nil }
 
     /// Recall a registration: style, Multi Pad bank and voices (whatever this Mac has).
     func recallRegistration(_ i: Int) {
@@ -92,7 +102,7 @@ final class PianoModel: ObservableObject {
     }
 
     // MARK: Multi Pads
-    @Published private(set) var padFiles: [URL] = PadLibrary.list()
+    @Published private(set) var padFiles: [URL] = PadLibrary.list() { didSet { refreshRegMatches() } }
     @Published private(set) var padBank: PadBank?
     @Published private(set) var activePads: Set<Int> = []
 
@@ -130,7 +140,9 @@ final class PianoModel: ObservableObject {
     // MARK: MIDI file playback
     @Published private(set) var midiFileName: String?
     @Published private(set) var midiPlaying = false
-    @Published private(set) var midiNotes: Set<Int> = []     // keys lit by the MIDI file
+    let lights = KeyLights()
+    /// keys lit by the MIDI file
+    private(set) var midiNotes: Set<Int> { get { lights.midi } set { if lights.midi != newValue { lights.midi = newValue } } }
 
     // MARK: Sound
     @Published var instrument: Instrument = Instruments.all.first { $0.name == "Grand Piano" }! {
@@ -297,7 +309,7 @@ final class PianoModel: ObservableObject {
     }
 
     // MARK: Imported Yamaha styles
-    @Published private(set) var importedFiles: [URL] = StyleLibrary.list()
+    @Published private(set) var importedFiles: [URL] = StyleLibrary.list() { didSet { refreshRegMatches() } }
     @Published private(set) var imported: YamahaStyle?
     @Published private(set) var styleSection = ""          // e.g. "Main A", "Fill In BB"
     @Published private(set) var styleMain = "A"
@@ -327,8 +339,8 @@ final class PianoModel: ObservableObject {
     @Published var syncStop = false
 
     // MARK: UI state
-    @Published private(set) var pressedVisual: Set<Int> = []
-    @Published private(set) var pressedPads: Set<Int> = []
+    private(set) var pressedVisual: Set<Int> { get { lights.pressed } set { lights.pressed = newValue } }
+    private(set) var pressedPads: Set<Int> { get { lights.pads } set { lights.pads = newValue } }
     @Published private(set) var status = "Ready — play with your keyboard"
     @Published var showKeyLabels = true
     @Published var showNoteNames = false
@@ -348,6 +360,45 @@ final class PianoModel: ObservableObject {
 
     private enum Source: Hashable { case key(UInt16), mouse(Int), midi(Int) }
     private var active: [Source: (sounding: UInt8, visual: Int)] = [:]
+    /// Extra note played with each key while Octave Double is on.
+    private var doubled: [Source: UInt8] = [:]
+    private var doubledVisual: [Source: Int] = [:]
+    /// Each startNote bumps the note's generation; a delayed stop only fires if the note wasn't struck again.
+    private var noteGen = [Int](repeating: 0, count: 128)
+    private var noteStart = [TimeInterval](repeating: 0, count: 128)
+    private static let minNote: TimeInterval = 0.04
+
+    private func strike(_ n: UInt8, _ v: UInt8) {
+        noteGen[Int(n)] &+= 1; noteStart[Int(n)] = ProcessInfo.processInfo.systemUptime
+        sound.main.startNote(n, withVelocity: v, onChannel: 0)
+        if layerOn { sound.layer.startNote(n, withVelocity: v, onChannel: 0) }
+    }
+
+    /// Stop a note, but let it sound at least 40 ms so a quick tap is always heard.
+    private func release(_ n: UInt8) {
+        let age = ProcessInfo.processInfo.systemUptime - noteStart[Int(n)]
+        let stop = { [weak self] in
+            self?.sound.main.stopNote(n, onChannel: 0); self?.sound.layer.stopNote(n, onChannel: 0)
+        }
+        if age >= Self.minNote { stop(); return }
+        let gen = noteGen[Int(n)]
+        DispatchQueue.main.asyncAfter(deadline: .now() + (Self.minNote - age)) { [weak self] in
+            guard let self, self.noteGen[Int(n)] == gen else { return }   // struck again: leave it
+            stop()
+        }
+    }
+
+    // MARK: Octave Double — every key also plays the same note an octave up (or down)
+    /// 0 = off, +12 = octave up, -12 = octave down
+    @Published var octaveDouble: Int = 0 { didSet { if octaveDouble != 0 { lastDouble = octaveDouble } } }
+    @Published var lastDouble: Int = UserDefaults.standard.object(forKey: "octaveDouble") as? Int ?? 12 {
+        didSet { UserDefaults.standard.set(lastDouble, forKey: "octaveDouble") }
+    }
+    func toggleOctaveDouble() {
+        octaveDouble = octaveDouble == 0 ? lastDouble : 0
+        flash(octaveDouble == 0 ? "Octave Double OFF"
+              : "Octave Double ON — each key also plays an octave \(octaveDouble > 0 ? "up" : "down")  (' to turn off)")
+    }
     private var monitor: Any?
     private var flagsMonitor: Any?
     private var midiClient = MIDIClientRef()
@@ -372,6 +423,7 @@ final class PianoModel: ObservableObject {
            let u = RegistrationLibrary.list().first(where: { $0.lastPathComponent == saved }) {
             registrationBank = try? RegistrationBank.load(u)
         }
+        refreshRegMatches()
         if let saved = UserDefaults.standard.string(forKey: "soundBank"),
            let u = SoundBankLibrary.list().first(where: { $0.lastPathComponent == saved }) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.selectBank(u) }
@@ -498,6 +550,10 @@ final class PianoModel: ObservableObject {
             if down && !e.isARepeat { pad([122, 120, 99, 118].firstIndex(of: code)!) }
             return true
         case 96: if down { stopPads() }; return true  // F5: stop pads
+        case 39:                                      // ' : Octave Double on/off
+            if drumMode { return false }
+            if down && !e.isARepeat { toggleOctaveDouble() }
+            return true
         case KeyMap.left: if down { shift ? stepStyle(-1) : shiftOctave(-1) }; return true
         case KeyMap.right: if down { shift ? stepStyle(1) : shiftOctave(1) }; return true
         case KeyMap.down: if down { shift ? nudgeTempo(-2) : shiftTranspose(-1) }; return true
@@ -528,6 +584,10 @@ final class PianoModel: ObservableObject {
         }
 
         if down {
+            if !e.isARepeat {
+                let lag = (ProcessInfo.processInfo.systemUptime - e.timestamp) * 1000
+                if lag > 8 { NSLog("EthioKeys key lag: %.0f ms", lag) }
+            }
             if e.isARepeat { return active[.key(code)] != nil || mapKey(code, shift: shift) != nil }
             guard let m = mapKey(code, shift: shift) else { return false }
             noteOn(.key(code), visual: m.note, snap: m.snap)
@@ -563,25 +623,38 @@ final class PianoModel: ObservableObject {
         let silent = inChordZone(visual) && !leftSound
         if !silent {
             meters.hit("keys", v)
-            sound.main.startNote(n, withVelocity: v, onChannel: 0)
-            if layerOn { sound.layer.startNote(n, withVelocity: v, onChannel: 0) }
+            strike(n, v)
+            let d = Int(n) + octaveDouble
+            if octaveDouble != 0, (0...127).contains(d) {
+                let dv = UInt8(max(1, Int(Double(v) * 0.85)))      // a touch softer so it blends
+                strike(UInt8(d), dv)
+                doubled[src] = UInt8(d)
+                doubledVisual[src] = visual + octaveDouble
+                pressedVisual.insert(visual + octaveDouble)
+                record(drum: false, note: UInt8(d), vel: dv)
+            }
         }
         active[src] = (n, visual)
         updateChord()
         pressedVisual.insert(visual)
         record(drum: false, note: n, vel: v)
         if syncStartArmed && !rhythmPlaying { syncStartArmed = false; startRhythm() }
-        status = "♪ \(noteName(Int(n)))" + (transpose != 0 ? "  (transposed \(transpose > 0 ? "+" : "")\(transpose))" : "")
     }
 
     private func noteOff(_ src: Source) {
         guard let a = active.removeValue(forKey: src) else { return }
-        if !active.values.contains(where: { $0.sounding == a.sounding }) {
-            sound.main.stopNote(a.sounding, onChannel: 0)
-            sound.layer.stopNote(a.sounding, onChannel: 0)
+        if let d = doubled.removeValue(forKey: src),
+           !active.values.contains(where: { $0.sounding == d }), !doubled.values.contains(d) {
+            release(d)
+            record(drum: false, note: d, vel: 0)
+        }
+        if !active.values.contains(where: { $0.sounding == a.sounding }) && !doubled.values.contains(a.sounding) {
+            release(a.sounding)
             record(drum: false, note: a.sounding, vel: 0)
         }
-        if !active.values.contains(where: { $0.visual == a.visual }) { pressedVisual.remove(a.visual) }
+        if let dv = doubledVisual.removeValue(forKey: src),
+           !active.values.contains(where: { $0.visual == dv }), !doubledVisual.values.contains(dv) { pressedVisual.remove(dv) }
+        if !active.values.contains(where: { $0.visual == a.visual }) && !doubledVisual.values.contains(a.visual) { pressedVisual.remove(a.visual) }
         if active.isEmpty && rhythmPlaying && syncStop {
             stopRhythm()
             syncStartArmed = true
@@ -604,7 +677,7 @@ final class PianoModel: ObservableObject {
 
     /// Esc: silence notes that are only ringing because of sustain. Sustain lock stays ON.
     func releaseSustained() {
-        let held = Set(active.values.map { $0.sounding })
+        let held = Set(active.values.map { $0.sounding }).union(doubled.values)
         for s in [sound.main, sound.layer] {
             s.sendController(64, withValue: 0, onChannel: 0)
             for n in 0...127 where !held.contains(UInt8(n)) { s.stopNote(UInt8(n), onChannel: 0) }

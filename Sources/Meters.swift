@@ -1,6 +1,14 @@
 import Foundation
 import Combine
 
+/// Which keys / pads are lit. Kept apart from the main model so a key press only redraws the keyboard,
+/// not the whole window (keeps key handling on the main thread fast).
+final class KeyLights: ObservableObject {
+    @Published var pressed: Set<Int> = []
+    @Published var pads: Set<Int> = []
+    @Published var midi: Set<Int> = []
+}
+
 /// Live activity levels for the mixer (LED-style: jump up on a note, fall back smoothly).
 /// Players call `hit` from any thread; the display updates ~30 times a second.
 final class Meters: ObservableObject {

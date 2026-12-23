@@ -87,8 +87,8 @@ struct ContentView: View {
             PadBar(m: m)
             if !m.registrationFiles.isEmpty { RegistrationBar(m: m) }
             Group {
-                if m.drumMode { DrumPadGrid(m: m) } else {
-                    HStack(spacing: 8) { WheelsPanel(m: m); PianoKeyboard(m: m) }
+                if m.drumMode { DrumPadGrid(m: m, lights: m.lights) } else {
+                    HStack(spacing: 8) { WheelsPanel(m: m); PianoKeyboard(m: m, lights: m.lights) }
                 }
             }
             .frame(minHeight: m.showMixer ? (m.registrationFiles.isEmpty ? 150 : 96) : 200, maxHeight: .infinity)
@@ -160,6 +160,19 @@ struct ContentView: View {
             }
             Pill(text: m.drumMode ? "DRUM MODE" : "PIANO", color: m.drumMode ? Palette.red : Palette.green)
             Pill(text: m.sustainOn ? "SUSTAIN ON" : "sustain off", color: m.sustainOn ? Palette.yellow : .gray.opacity(0.5))
+            Menu {
+                Button((m.octaveDouble == 0 ? "✓ " : "") + "Off") { m.octaveDouble = 0 }
+                Button((m.octaveDouble == 12 ? "✓ " : "") + "Add octave up  (C4 → C4 + C5)") { m.octaveDouble = 12 }
+                Button((m.octaveDouble == -12 ? "✓ " : "") + "Add octave down  (C4 → C4 + C3)") { m.octaveDouble = -12 }
+            } label: {
+                Text(m.octaveDouble == 0 ? "octave ×2 off" : "OCTAVE ×2 " + (m.octaveDouble > 0 ? "↑" : "↓"))
+                    .font(.system(size: 10, weight: .bold)).tracking(0.5)
+            } primaryAction: { m.toggleOctaveDouble() }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(Capsule().fill((m.octaveDouble != 0 ? Color.orange : Color.gray).opacity(m.octaveDouble != 0 ? 0.3 : 0.22)))
+            .overlay(Capsule().stroke((m.octaveDouble != 0 ? Color.orange : Color.gray.opacity(0.5)).opacity(0.8)))
+            .help("Octave Double: every key also plays the same note an octave up (or down). Press ' to toggle; click the arrow side for up/down.")
             if m.syncStartArmed { Pill(text: "SYNC START", color: Palette.yellow) }
             Pill(text: "MAIN \(m.currentMain)" + (m.targetMain.map { " → " + $0 } ?? ""), color: .blue)
             Text(m.midiStatus).font(.system(size: 11)).foregroundColor(Palette.dim).lineLimit(1).frame(maxWidth: 150)
@@ -379,6 +392,7 @@ struct ContentView: View {
             Hint("Enter", "start/stop")
             Hint("Space", m.spaceMode == .toggle ? "sustain on/off" : "hold sustain")
             Hint("Esc", "release")
+            Hint("'", "octave ×2")
             Hint("Tab", "drums")
             Hint("← →", "octave")
             Hint("↓ ↑", "transpose")
@@ -393,6 +407,7 @@ struct ContentView: View {
 
 struct PianoKeyboard: View {
     @ObservedObject var m: PianoModel
+    @ObservedObject var lights: KeyLights
 
     var body: some View {
         GeometryReader { geo in
@@ -417,8 +432,8 @@ struct PianoKeyboard: View {
 
     @ViewBuilder
     private func key(_ n: Int, black: Bool, width: CGFloat, height: CGFloat) -> some View {
-        let fromFile = m.midiNotes.contains(n) && !m.pressedVisual.contains(n)
-        let pressed = m.pressedVisual.contains(n) || fromFile
+        let fromFile = lights.midi.contains(n) && !lights.pressed.contains(n)
+        let pressed = lights.pressed.contains(n) || fromFile
         let inScale = m.isInScale(visual: n)
         let label = m.showKeyLabels ? m.keyLabels[n] : nil
 
@@ -469,6 +484,7 @@ struct PianoKeyboard: View {
 
 struct DrumPadGrid: View {
     @ObservedObject var m: PianoModel
+    @ObservedObject var lights: KeyLights
     private let rowTitles = ["Q row · cymbals & shakers", "A row · kebero & toms", "Z row · kicks & snares"]
 
     var body: some View {
@@ -487,7 +503,7 @@ struct DrumPadGrid: View {
                     ForEach(0..<8, id: \.self) { col in
                         let i = row * 8 + col
                         PadView(name: GMDrums.name(m.pads[i]), keyHint: KeyMap.names[KeyMap.drumKeys[i]] ?? "",
-                                lit: m.pressedPads.contains(i), row: row)
+                                lit: lights.pads.contains(i), row: row)
                             .onTapGesture { m.hitPad(i) }
                             .contextMenu {
                                 ForEach(GMDrums.groups, id: \.0) { group in

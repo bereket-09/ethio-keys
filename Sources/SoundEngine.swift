@@ -65,6 +65,7 @@ final class SoundEngine {
         reverb.loadFactoryPreset(.mediumHall)
         reverb.wetDryMix = 18
         layer.volume = 0
+        setLowLatency()
         do { try engine.start() } catch { NSLog("Audio engine failed to start: \(error)") }
         loadMain(program: 0)
         loadLayer(program: 48)
@@ -130,5 +131,19 @@ final class SoundEngine {
         drums.startNote(note, withVelocity: velocity, onChannel: 9)
         let d = drums
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.8) { d.stopNote(note, onChannel: 9) }
+    }
+
+    /// Ask the output device for a small buffer (128 frames ≈ 2.7 ms at 48 kHz) so notes start right away.
+    /// macOS's default is usually 512 frames (≈ 11 ms).
+    private(set) var bufferFrames: UInt32 = 0
+    private func setLowLatency() {
+        guard let au = engine.outputNode.audioUnit else { return }
+        var frames: UInt32 = 128
+        AudioUnitSetProperty(au, kAudioDevicePropertyBufferFrameSize, kAudioUnitScope_Global, 0,
+                             &frames, UInt32(MemoryLayout<UInt32>.size))
+        var got: UInt32 = 0, size = UInt32(MemoryLayout<UInt32>.size)
+        AudioUnitGetProperty(au, kAudioDevicePropertyBufferFrameSize, kAudioUnitScope_Global, 0, &got, &size)
+        bufferFrames = got
+        NSLog("EthioKeys audio buffer: \(got) frames")
     }
 }
